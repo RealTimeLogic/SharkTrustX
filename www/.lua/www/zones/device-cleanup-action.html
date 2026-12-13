@@ -40,7 +40,6 @@ end
 
 local action=data.action
 local actor=userT.name or userT.email or "administrator"
-local peer=request:peername()
 if action == "preview" then
    local date=type(data.date) == "string" and data.date or ""
    local year,month,day=date:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
@@ -60,8 +59,8 @@ if action == "preview" then
    for _,device in ipairs(devices) do
       public[#public+1]={name=device.name,accessTime=device.accessTime}
    end
-   log(false,"Previewed %d inactive devices for zone %s by %s originating from %s",
-       #public,zoneT.zname,actor,peer)
+   log(false,"Previewed %d inactive device%s for zone %s by %s",
+       #public,#public==1 and "" or "s",zoneT.zname,actor)
    return sendJson(200,{previewId=previewId,expires=expires,count=#public,devices=public})
 elseif action == "remove" then
    local cutoff,eligible=sensitive.consumeCleanupPreview(session,data.previewId,zoneT.zid)
@@ -74,8 +73,8 @@ elseif action == "remove" then
          log(true,"Inactive-device removal failed for zone %s by %s",zoneT.zname,actor)
          return deferredJson(defresp,503,{error="The database write did not complete. No devices were removed."})
       end
-      log(false,"Removed %d inactive devices from zone %s by %s originating from %s",
-          #rows,zoneT.zname,actor,peer)
+      log(false,"Removed %d inactive device%s from zone %s by %s",
+          #rows,#rows==1 and "" or "s",zoneT.zname,actor)
       local result={removed=#rows}
       if not bindOk then result.warning="The devices were removed, but DNS could not be refreshed immediately." end
       deferredJson(defresp,200,result)

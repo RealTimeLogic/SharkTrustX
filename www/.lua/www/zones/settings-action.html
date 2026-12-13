@@ -49,7 +49,6 @@ local action=data.action
 local domain=request:domain()
 local actor=userT.name or userT.email or "administrator"
 local zoneName=zoneT.zname
-local peer=request:peername()
 
 local function queueWrite(writer,result,afterCommit)
    local defresp=response:deferred()
@@ -64,8 +63,8 @@ local function queueWrite(writer,result,afterCommit)
             log(true,"Settings post-commit action failed for %s in zone %s",action,zoneName)
          end
       end
-      log(false,"Updated setting %s for zone %s by %s originating from %s",
-          action,zoneName,actor,peer)
+      log(false,"Updated setting %s for zone %s by %s",
+          action,zoneName,actor)
       deferredJson(defresp,200,result)
    end)
 end

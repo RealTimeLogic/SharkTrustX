@@ -6,7 +6,7 @@ local zname=data.name
 local zoneT=zname and db.znameGetZoneT(zname)
 if not zoneT then response:sendredirect"/" end
 if request:method() == "POST" and data.terminate == "yes" then
-  app.deleteZone(zname)
+  app.deleteZone(zname,log)
   response:sendredirect"manage.html"
 end
 ?>

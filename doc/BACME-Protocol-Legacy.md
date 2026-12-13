@@ -70,9 +70,8 @@ X-Key: <64-hex-character-zone-key>
 X-Dev: <optional-20-hex-character-device-key>
 ```
 
-`X-Key` is required. `X-Dev` is optional. If the supplied device key exists,
-the current implementation uses the request to update that device's observed
-WAN address and last-access time.
+`X-Key` is required. `X-Dev` is optional. The portal updates the observed WAN
+address and last-access time only for a legacy device in the selected zone.
 
 A successful request returns HTTP `200 OK` with these headers:
 
@@ -315,8 +314,9 @@ maintaining a BACME 1.x client or deciding whether to use SharkTrust:
   headers.
 - The server does not reject replayed `X-Hash` and `X-Token` pairs while their
   refresh token remains valid.
-- The current device lookup uses the globally unique device key and does not
-  verify that the device row belongs to the zone authenticated by `X-Key`.
+- Device commands require a legacy device in the zone authenticated by
+  `X-Key`. Legacy requests cannot act on current-protocol registrations
+  or restore archived devices.
 - Portal restart invalidates refresh tokens, but zone and device records remain
   in the database.
 

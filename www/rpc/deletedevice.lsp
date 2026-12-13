@@ -20,10 +20,16 @@ end
 if not request:header"x-requested-with" or not sensitive.validCsrf(session,data.csrf) then
    return send(403,{ok=false,err="This page has expired. Reload Manage Devices and try again."})
 end
+local action=data.action or "delete"
+if action~="archive" and action~="delete" then return send(400,{ok=false,err="Invalid action."}) end
+local archive=action=="archive"
 local dname=type(data.name) == "string" and data.name or nil
 local devT=dname and db.nameGetDeviceT(zoneT.zid,dname)
 if not devT then return send(404,{ok=false,err="Not found"}) end
 
+if archive and not devT.v2credHash then
+   return send(409,{ok=false,err="Legacy devices cannot authenticate recovery."})
+end
 local defresp=response:deferred()
 local ClientLog=require"ClientLog"
 local clientLog=ClientLog.logger(log,ClientLog.context(request:peername()))
@@ -32,11 +38,11 @@ app.deleteDevice(zoneT,devT.dkey,function(ok,err,bindOk)
    defresp:setheader("Cache-Control","no-store")
    defresp:setheader("Content-Type","application/json; charset=utf-8")
    local result=ok and {ok=true} or {ok=false,err="The database write did not complete. Please try again."}
-   if ok and not bindOk then result.warning="The device was removed, but DNS could not be refreshed immediately." end
+   if ok and not bindOk then result.warning="The change was saved, but DNS could not be refreshed immediately." end
    local body=ba.json.encode(result)
    defresp:setstatus(ok and 200 or 503)
    defresp:setcontentlength(#body)
    defresp:send(body)
    defresp:close()
-end,clientLog)
+end,clientLog,archive)
 ?>

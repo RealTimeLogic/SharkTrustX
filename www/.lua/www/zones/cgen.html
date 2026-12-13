@@ -19,8 +19,8 @@ response:setcontenttype("text/plain; charset=utf-8")
 local zoneT=db.znameGetZoneT(request:header"host")
 if not zoneT then response:sendredirect"/" end
 local secret=zoneT.zsecret
-log(false,"Generated tokengen.c for zone %s by %s originating from %s",
-    zoneT.zname,userT.name or "administrator",request:peername())
+log(false,"Generated tokengen.c for zone %s by %s",
+    zoneT.zname,userT.name or "administrator")
 
 local secretT={}
 for x in secret:gmatch("%x%x") do

@@ -2,6 +2,11 @@ local fmt, sbyte, tinsert, tunpack = string.format, string.byte, table.insert, t
 local su = require "sqlutil"
 local rcBridge = require "RevConnBridge"
 
+-- Storage diagnostics have no request context or email side effects.
+local function dbLog(message,...)
+   tracep(false,0,"SharkTrustX: "..message,...)
+end
+
 -- 64 byte hex key
 local function createHexKey(bytes)
    return ba.rndbs(bytes):gsub(".", function(x) return fmt("%02x", sbyte(x)) end)
@@ -21,7 +26,7 @@ local env, dbExec, dbTask =
          local ok, err = wconn:commit "IMMEDIATE"
          if ok then return true end
          if err ~= "BUSY" then
-            trace("ERROR: commit failed on exclusive connection:", err)
+            dbLog("Database commit failed:",err)
             return nil,err
          end
          ba.sleep(10)
@@ -31,7 +36,7 @@ local env, dbExec, dbTask =
    local function checkExec(sql, ok, err, err2)
       if not ok then
          -- SQL statements may contain zone, device, or credential material.
-         trace("SQL operation failed:", err2 or err)
+         dbLog("SQL operation failed:", err2 or err)
       end
    end
 
@@ -54,10 +59,10 @@ local env, dbExec, dbTask =
          function()
             local ok,result=pcall(task,wconn,commit)
             if not ok then
-               trace("Database transaction failed:",result)
-               local callOk,rollbackOk,rollbackErr=pcall(function() return wconn:rollback "IMMEDIATE" end)
+               dbLog("Database transaction failed")
+               local callOk,rollbackOk=pcall(function() return wconn:rollback "IMMEDIATE" end)
                if not callOk or not rollbackOk then
-                  trace("Database rollback failed:",rollbackErr or rollbackOk)
+                  dbLog("Database rollback failed")
                end
             end
             if func then func(ok,result) end
@@ -92,7 +97,7 @@ local function sqlIter(sql,tab)
    return function()
       local t, err = next()
       if t then return t end
-      if err then trace("SQL read failed:", err) end
+      if err then dbLog("SQL read failed:", err) end
       closeConn(conn)
    end
 end
@@ -101,7 +106,7 @@ end
 local function dbFind(tab, sql)
    local conn = openConn()
    local x, err = true == tab and su.findt(conn, sql, {}) or su.find(conn, sql)
-   if not x and err then trace("Err:", err) end
+   if not x and err then dbLog("SQL read failed:",err) end
    closeConn(conn)
    return x
 end
@@ -154,16 +159,18 @@ end
 
 -- Returns iterator, which returns a table with all of the zone's keys/vals
 -- zid can be the zone ID (zid) or the zone key (zkey)
-local function getDevices4ZoneT(zid)
+local function getDevices4ZoneT(zid,includeArchived)
    zid = "string" == type(zid) and #zid == 64 and getZid4Zone(zid) or zid
-   local sql = fmt("%s%s%s", "* FROM devices WHERE zid=", zid, " ORDER BY wanAddr,name ASC")
+   local sql = fmt("* FROM devices WHERE zid=%s%s ORDER BY wanAddr,name ASC",
+      zid,includeArchived and "" or " AND archived=0")
    return sqlIter(sql, true)
 end
 
 -- Get all devices for zone that are part of the WAN "wanAddr"
 --Returns iterator, which returns devT
-local function getDevices4Wan(zid, wanAddr)
-   local sql = fmt("%s%s%s%s%s", "* FROM devices where wanAddr=", quote(wanAddr), " AND zid=", zid, " ORDER BY name ASC")
+local function getDevices4Wan(zid, wanAddr, includeArchived)
+   local sql = fmt("* FROM devices WHERE wanAddr=%s AND zid=%s%s ORDER BY name ASC",
+      quote(wanAddr),zid,includeArchived and "" or " AND archived=0")
    return sqlIter(sql,true)
 end
 
@@ -178,7 +185,7 @@ local function getDevices4User(uid,tab)
       tab and "devices.did" or "*",
       " FROM devices INNER JOIN UsersDevAccess ON devices.did == UsersDevAccess.did WHERE UsersDevAccess.uid=",
       uid,
-      " ORDER BY wanAddr,name ASC"
+      tab and " ORDER BY wanAddr,name ASC" or " AND devices.archived=0 ORDER BY wanAddr,name ASC"
    )
    if tab then
       local t={}
@@ -189,7 +196,7 @@ local function getDevices4User(uid,tab)
          t[did] = true
          did,err = next()
       end
-      if err then trace("Device access query failed:", err) end
+      if err then dbLog("Device access query failed:", err) end
       closeConn(conn)
       return t
    end
@@ -205,7 +212,7 @@ local function getZonesT()
    return function()
       local zid, zname, zkey = next()
       if zid then return zid, zname, zkey end
-      if zname then trace("Zone query failed:", zname) end
+      if zname then dbLog("Zone query failed:", zname) end
       closeConn(conn)
    end
 end
@@ -246,7 +253,7 @@ local function getUsers(zid)
    return function()
       local uid,email,regTime,accessTime,poweruser = next()
       if uid then return uid,email,regTime,accessTime,poweruser  == "1" end
-      if email then trace("User query failed:", email) end
+      if email then dbLog("User query failed:", email) end
       closeConn(conn)
    end
 end
@@ -267,7 +274,7 @@ end
 
 local function addZone(zname, admEmail, admPwd, func)
    if getZoneKey(zname) then
-      trace("Err: zone exists:", zname)
+      dbLog("Zone already exists:",zname)
       return
    end
    local zkey
@@ -332,11 +339,11 @@ end
 local function removeZone(zkey,func)
    local zid = getZid4Zone(zkey)
    if not zid then
-      trace("Not found:", zname)
+      dbLog("Zone not found")
       return
    end
    local devsL={}
-   for devT in getDevices4ZoneT(zid) do
+   for devT in getDevices4ZoneT(zid,true) do
       tinsert(devsL, devT)
    end
    for _,devT in ipairs(devsL) do
@@ -360,11 +367,11 @@ end
 local function addDevice(zkey, name, rname, localAddr, wanAddr, dns, info, func)
    local zid = getZid4Zone(zkey)
    if not zid then
-      trace("Zone key not found")
+      dbLog("Zone not found")
       return
    end
    if dbFind(false, fmt("%s%s AND name=%s%s", "dkey FROM devices WHERE zid=", zid, quote(name), " COLLATE NOCASE")) then
-      trace("Err: device exists:", name)
+      dbLog("Device already exists:",name)
       return
    end
 
@@ -400,11 +407,11 @@ end
 local function addDeviceV2(zkey, name, rname, localAddr, wanAddr, dns, info, credentialHash, func)
    local zid = getZid4Zone(zkey)
    if not zid then
-      trace("zkey not found")
+      dbLog("Zone not found")
       return
    end
    if dbFind(false, fmt("%s%s AND name=%s%s", "dkey FROM devices WHERE zid=", zid, quote(name), " COLLATE NOCASE")) then
-      trace("Err: device exists:", name)
+      dbLog("Device already exists:",name)
       return
    end
 
@@ -461,26 +468,40 @@ local function updateTime4Device(dkey, func)
    dbExec(fmt("UPDATE devices SET accessTime=%s WHERE dkey=%s", quotedNowTime(), quote(dkey)),false,func)
 end
 
-local function removeDevice(dkey, func)
-   local t = keyGetDeviceT(dkey)
-   if t then
-      dbTask(function(conn,commit)
-         local ok,err,err2=conn:execute("DELETE FROM UsersDevAccess WHERE did="..assert(tonumber(t.did)))
-         if not ok then error(err2 or err) end
-         ok,err,err2=conn:execute("DELETE FROM devices WHERE did="..assert(tonumber(t.did)))
-         if not ok then error(err2 or err) end
-         ok,err=commit()
-         if not ok then error(err) end
-         local bridgeOk,bridgeErr=pcall(rcBridge.removeDevice,dkey)
-         if not bridgeOk then trace("Reverse-connection cleanup failed:",bridgeErr) end
-         return true
-      end,function(ok,result)
-         if func then func(ok,ok and nil or result) end
-      end)
-   else
-      trace("Device not found")
+-- Only an authenticated current-protocol check-in can clear the archive flag.
+-- Recheck the binding on the writer so deletion always wins over a late request.
+local function checkIn(devT,ip,peer,dns,func)
+   dbTask(function(conn,commit)
+      local where=fmt("did=%d AND zid=%d AND dkey=%s AND v2credHash=%s",
+         assert(tonumber(devT.did)),assert(tonumber(devT.zid)),quote(devT.dkey),quote(devT.v2credHash))
+      local archived=assert(su.find(conn,"archived FROM devices WHERE "..where))
+      local fields=ip and fmt("localAddr=%s, dns=%s, ",quote(ip),quote(dns)) or ""
+      assert(conn:execute(fmt("UPDATE devices SET %swanAddr=%s, accessTime=%s, archived=0 WHERE %s",
+         fields,quote(peer),quotedNowTime(),where))==1)
+      assert(commit())
+      return tonumber(archived)==1
+   end,function(ok,restored) func(ok,nil,ok and restored) end)
+end
+
+local function removeDevice(dkey, func, archive)
+   local device=keyGetDeviceT(dkey)
+   if not device or archive and not device.v2credHash then
       if func then func(false,"not found") end
+      return
    end
+   dbTask(function(conn,commit)
+      local did=assert(tonumber(device.did))
+      local where=fmt("did=%d AND dkey=%s AND zid=%d",did,quote(dkey),assert(tonumber(device.zid)))
+      if archive then
+         assert(conn:execute("UPDATE devices SET archived=1 WHERE "..where.." AND v2credHash IS NOT NULL")==1)
+      else
+         assert(conn:execute("DELETE FROM UsersDevAccess WHERE did="..did))
+         assert(conn:execute("DELETE FROM devices WHERE "..where)==1)
+      end
+      assert(commit())
+      local bridgeOk,bridgeErr=pcall(rcBridge.removeDevice,dkey)
+      if not bridgeOk then dbLog("Reverse-connection cleanup failed:",bridgeErr) end
+   end,func)
 end
 
 local function getInactiveDevices(zid,cutoff)
@@ -494,7 +515,7 @@ local function getInactiveDevices(zid,cutoff)
       if not row then
          closeConn(conn)
          if err then
-            trace("Inactive-device query failed:",err)
+            dbLog("Inactive-device query failed:",err)
             return nil,err
          end
          return rows
@@ -535,7 +556,7 @@ local function removeInactiveDevices(zid,cutoff,eligible,func)
       if not ok then error(err) end
       for _,row in ipairs(rows) do
          local bridgeOk,bridgeErr=pcall(rcBridge.removeDevice,row.dkey)
-         if not bridgeOk then trace("Reverse-connection cleanup failed:",bridgeErr) end
+         if not bridgeOk then dbLog("Reverse-connection cleanup failed:",bridgeErr) end
       end
       return rows
    end,func)
@@ -625,7 +646,8 @@ return {
    keyGetDeviceT = keyGetDeviceT, -- (dkey)
    credentialHashGetDeviceT = credentialHashGetDeviceT,
    nameGetDeviceT = nameGetDeviceT, -- (zid, name)
-   removeDevice = removeDevice, -- (dkey, func)
+   checkIn = checkIn,
+   removeDevice = removeDevice, -- (dkey, func, archive)
    removeInactiveDevices=removeInactiveDevices, -- (zid, cutoff, eligible, func)
    removeUsers=removeUsers, -- (uidL)
    removeZone = removeZone, -- (zkey)

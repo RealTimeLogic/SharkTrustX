@@ -51,6 +51,23 @@ service to retain `UMask=0077` for private keys and credentials.
   request flows, persistent state, and security boundaries.
 - [`AGENTS.md`](AGENTS.md) is the maintainer and session-handover guide.
 
+## Removing a device
+
+In **Manage Devices**, expand the device details.
+
+- **Archive until reconnect** removes the device from discovery and DNS and
+  closes its reverse route. Its name, credential verifier and user assignments
+  stay reserved. The original device returns automatically when it checks in
+  with its saved credential and a valid zone proof. An online device can
+  return immediately, including through a reverse connection.
+- **Delete permanently** clears the registration, credential verifier and
+  access assignments. Use this when retiring a device or responding to a
+  compromised credential. Inactive-device cleanup also deletes permanently.
+  A device with zone enrollment credentials can still enroll afresh.
+
+Archiving requires the current SharkTrust protocol. Legacy BACME 1.x devices
+share zone credentials and lack an independent device proof.
+
 ## Microsoft Entra SSO
 
 Microsoft Entra SSO is configured independently for each zone by that zone's
@@ -116,6 +133,10 @@ database or Mako runtime traces have no associated client address context.
 Rejected HTTP requests do not each generate a new email; the existing
 notification triggers and batching rules still apply.
 
+A `Registered <device>.<zone>` entry means the portal saved a new registration.
+Recovering an existing registration with the same credential does not create
+another entry. Check DNS and certificate issuance separately.
+
 ### Enrollment Name Conflicts
 
 `Enrollment name conflict in zone local.makoserver.net for test` means an
@@ -164,8 +185,8 @@ device enrollment or ACME certificate issuance.
 | `Cannot refresh OpenID provider data: ...` | Metadata or signing-key refresh failed. The timer tries again after about one minute; after success, regular refresh is daily. Previously loaded data may still allow sign-in. | Brief network failures can recover automatically. If repeated, check outbound HTTPS, DNS, trust certificates, the clock, and the configured tenant. |
 | `Cannot initialize SSO for ...` | The provider could not be constructed, for example because required settings are missing or invalid. This differs from a network refresh failure after initialization. | Correct the zone's SSO settings. A later initialization attempt can succeed after correction; repeated attempts do not fix invalid configuration. |
 | `Cannot persist SSO defaults for ...` | The database did not save initialized SSO defaults. Current in-memory settings may still work. | Check database permissions, free space, and write errors, then save the settings again. Do not rely on a restart to retain unsaved values. |
-| `Credential persistence callback failed: ...` | A replacement secret passed sign-in validation but could not be saved. Login can succeed with the in-memory replacement. | Repair the database write problem and save the valid secret and expiration date before restarting. See `credential-update-failed` below. |
-| `Notification callback failed: ...` | The SSO notification handler raised an error. The notification is not automatically queued for redelivery. | Inspect the exception and notification/email configuration. Check the underlying credential condition even if no separate notice arrived. |
+| `Credential persistence callback failed` | A replacement secret passed sign-in validation but could not be saved. Login can succeed with the in-memory replacement. | Repair the database write problem and save the valid secret and expiration date before restarting. See `credential-update-failed` below. |
+| `Notification callback failed` | The SSO notification handler raised an error. The notification is not automatically queued for redelivery. | Check the notification and email configuration. Check the underlying credential condition even if no separate notice arrived. |
 
 ### Microsoft Entra Credential Notices
 
@@ -196,14 +217,14 @@ device-side `ACME event` messages are a separate client log.
 | `Certificate request error '<name>': ...` and `Retrying regular/wildcard certificate ...` | Certificate requests retry after 60, 300, 900, 3,600, then 21,600 seconds, continuing at the last interval. Existing certificates can keep HTTPS working until expiration. A temporary CA/network failure may clear automatically. Repeated errors require checking the reported cause, DNS delegation/TXT publication, and public port 80 for HTTP-01 names. Do not wait for expiry to investigate. |
 | `Creating certificate ...`, `Updating certificate ...`, `Creating RSA private key` | Normal certificate provisioning activity. No action is required unless followed by an error. |
 | `Cert ... not found`, `Warn: no certificates to load!` | The selected certificate profile has no file to load. Initial issuance can resolve this automatically. If it persists or HTTPS lacks the expected certificate, inspect issuance errors and the writable `acmecert/` directory. |
-| `UTCTime parse error for ...` | A stored certificate's expiration could not be parsed. The updater treats it as due for replacement. Check the certificate file and subsequent issuance results; replacement may recover it, but repeated parse errors need investigation. |
-| `Creating shark-cert failed: ...` | Installing the available certificate set into the HTTPS listener failed. This is not proof that certificate issuance failed. There is no dedicated installation retry loop. Inspect the error, certificate/key compatibility, and subsequent installation results; successful HTTPS with an older certificate does not establish recovery. |
+| `UTCTime parse error for certificate ...` | A stored certificate's expiration could not be parsed. The updater treats it as due for replacement. Check the certificate file and subsequent issuance results; replacement may recover it, but repeated parse errors need investigation. |
+| `Cannot load portal certificates: ...` | Installing the available certificate set into the HTTPS listener failed. This is not proof that certificate issuance failed. There is no dedicated installation retry loop. Inspect the error, certificate/key compatibility, and subsequent installation results; successful HTTPS with an older certificate does not establish recovery. |
 | `Command ... failed: ...`, `Device DNS refresh failed for zone ...`, `Inactive-device DNS refresh failed for zone ...`, `BACME DNS refresh failed for zone ...`, `Reverse-connection DNS refresh failed for zone ...`, `SharkTrust timed DNS cleanup failed` | A system/BIND command or DNS refresh failed. There is no dedicated retry queue for these failed changes. Check BIND configuration, permissions, and `rndc`, then repeat the affected refresh and verify DNS. A committed database change can exist even when DNS has not been updated. |
 | `No ZoneT for ...`, `Terminating zone warn: cannot find ...` | The requested zone was not available to the operation. Check whether it was removed or renamed and inspect the operation's result. No automatic repair is promised. |
 | `Settings database write failed ...`, `Inactive-device preview failed ...`, `Inactive-device removal failed ...` | A storage operation failed; the portal does not automatically repeat that administrative action. Check storage and the response shown in the browser. For cleanup, obtain a new preview before trying removal again. |
 | `Settings post-commit action failed ...`, `SharkTrust post-commit action failed ...`, `SharkTrust completion action failed ...`, `SharkTrust response creation failed` | A follow-up action or response failed, possibly after the database change committed. Inspect current device/settings state and DNS before repeating a change. Do not assume an error means nothing was saved. No general automatic replay is provided. |
 | `SharkTrust internal request failure`, `parsing ... failed`, Lua tracebacks, `Lua Err: ...`, `LSP Err: ...` | An internal or template/runtime error needs investigation if it recurs. Preserve the traceback and request context, excluding secrets. Automatic recovery depends on the failed operation; an email is not a recovery confirmation. Mako's generic Lua/LSP exception emails require `log.logerr=true`. |
-| `Ready ...`, `New zone ...`, `Portal ACME disabled for Windows test` | Informational startup/configuration messages. `Ready` does not prove that DNS or certificate issuance has completed. The ACME-disabled message is expected only in the Windows test configuration. |
+| `Ready ...`, `New zone ...`, `Removed zone ...`, `Portal ACME disabled for Windows test` | Informational startup/configuration messages. `Ready` does not prove that DNS or certificate issuance has completed. The ACME-disabled message is expected only in the Windows test configuration. |
 | `Updated setting ...`, `Sent verification request ...`, `Verified request ...`, `Generated tokengen.c ...`, `Previewed ... inactive devices ...`, `Removed ... inactive devices ...`, `Password reset request for zone ...` | Audit records for user actions, not failures needing automatic correction. No action is required when expected. If unexpected, review the named user, source address, and affected zone. A preview does not mean devices were removed. |
 
 ### Account, Verification, and Email-delivery Messages

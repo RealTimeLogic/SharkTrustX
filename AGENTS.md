@@ -71,7 +71,7 @@ Production: /opt/SharkTrustX/backups/deploy-20260904T162458Z
 | `www/sharktrust.lsp` | Current JSON/HTTPS device endpoint. |
 | `www/.lua/SharkTrust.lua` | Current protocol validation, authentication, enrollment, and commands. |
 | `www/.lua/ZoneDB.lua` | Database access. One dedicated writer owns serialized writes. |
-| `www/.lua/CreateDB.lua` | Database creation and schema migrations. Current schema version is 1.5. |
+| `www/.lua/CreateDB.lua` | Database creation and schema migrations. Current schema version is 1.6. |
 | `www/.lua/CertUpdater.lua` | Portal and zone certificate lifecycle. |
 | `www/.lua/RevConnBridge.lua` | Reverse sockets and bounded browser-request queues. |
 | `www/.lua/SensitiveAction.lua` | Session-bound verification for secret display, generated C download, and cleanup previews. |

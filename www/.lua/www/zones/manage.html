@@ -24,9 +24,9 @@ else
   <thead class="themebg"><th>Name</th><th>IP Addr</th><th>Details</th></thead>
   <tbody class="devtab">
 <?lsp
-   for devT in db.getDevices4Wan(zoneT.zid,wanAddr) do
+   for devT in db.getDevices4Wan(zoneT.zid,wanAddr,true) do
       response:write('<tr><td class="name">',devT.name,
-                     '</td><td>',devT.localAddr,
+                     '</td><td>',devT.localAddr,tonumber(devT.archived)==1 and ' (Archived)' or '',
                      '</td><td class="info"><div class="arrow darrow"></div></td></tr>')
    end
 ?>

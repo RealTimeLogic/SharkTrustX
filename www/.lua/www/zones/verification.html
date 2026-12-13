@@ -19,8 +19,8 @@ if request:method() == "POST" then
    else
       local verified,reason=sensitive.verify(session,purposeName,data.verification)
       if verified then
-         log(false,"Verified request to %s for zone %s by %s originating from %s",
-             verified.description,zoneT.zname,userT.name or "administrator",request:peername())
+         log(false,"Verified request to %s for zone %s by %s",
+             verified.description,zoneT.zname,userT.name or "administrator")
          return response:sendredirect(verified.path)
       elseif reason == "invalid" then
          err="The verification code is invalid. Please try again."

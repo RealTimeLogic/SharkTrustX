@@ -21,6 +21,7 @@ if request:user() and zoneT and dname then
             rname = devT.rname and 0~=#devT.rname and devT.rname,
             setrname=power,
             canrem = power,
+            canarchive = power and devT.v2credHash~=nil and tonumber(devT.archived)==0,
          }
          if dz then
             rsp.dz=dz

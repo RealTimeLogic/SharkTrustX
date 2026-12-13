@@ -131,8 +131,15 @@ Authorization: Bearer <64-lowercase-hexadecimal-characters>
 The portal stores a verifier rather than the credential. An authenticated
 registration retry can echo the credential supplied by that request after
 checking that its verifier belongs to the same zone. It cannot recover or
-return a lost credential from the stored verifier. A credential remains valid across portal restarts until
-its device is removed.
+return a lost credential from the stored verifier. The credential survives
+portal restarts until permanent removal.
+
+An administrator can archive a registration until reconnect. The portal
+retains the original verifier, zone and name. A valid `IsRegistered`,
+`SetIpAddress`, `GetWan`, `SetAcmeRecord`, reverse GET or authenticated
+`Register` retry using the same credential restores the registration.
+Clients need no recovery command. Permanent deletion erases the verifier
+and prevents this recovery.
 
 A device credential has no server-enforced maximum age. The portal does not
 expire it solely because time has passed. This permits a device that has been
@@ -445,7 +452,7 @@ The result contains the peer IPv4 address observed by the portal:
   or device identifier as authorization input.
 - `SetAcmeRecord` MUST reject a TXT name outside the authenticated device's
   exact challenge name.
-- Removing a device invalidates its credential.
+- Permanently removing a device invalidates its credential.
 - Authentication failures are limited per peer address in process memory. The
   portal limit is 10 failed attempts in 60 seconds.
 
@@ -460,9 +467,8 @@ Validated TLS protects the credential and request in transit.
 `RemoveAcmeRecord`, and `GetWan` are idempotent for the same authenticated
 identity and request data. Enrollment is idempotent while the device record
 exists when the client supplies and retains its credential. Legacy enrollment
-without that field is not idempotent. Removing a device deletes its verifier;
-a later authenticated registration is a new enrollment, not recovery of a
-revoked record.
+without that field is not idempotent. Permanent removal deletes the verifier.
+A later authenticated registration creates a new enrollment.
 
 ## 10. Reverse connections
 

@@ -241,7 +241,7 @@ end
 local function writeCallback(log, defresp, status, result, afterCommit, onComplete)
    return function(ok, err, ...)
       if ok and afterCommit then
-         local callbackOk = pcall(afterCommit)
+         local callbackOk = pcall(afterCommit, ...)
          if not callbackOk then
             log(true, "SharkTrust post-commit action failed")
          end
@@ -337,6 +337,16 @@ local function enrollmentConflict(cmd, data, zoneT, device, diagnostic)
    end)
 end
 
+local function checkIn(cmd,response,state,devT,zoneT,result,ip,dns,updateRecords)
+   local peer=peername(cmd)
+   local function afterCommit(restored)
+      if restored then state.log(false,"Restored 1 device in zone %s",zoneT.zname) end
+      if updateRecords then updateRecords() end
+      if restored or ip or updateRecords or devT.wanAddr~=peer then bindUpdateZone(zoneT,state.log) end
+   end
+   db.checkIn(devT,ip,peer,dns,writeCallback(state.log,deferResponse(response,state),200,result,afterCommit))
+end
+
 local function commandRegister(cmd, response, data, rawBody, deferredState)
    local zoneT = zoneAuthentication(cmd, rawBody, "SHARKTRUST-REGISTER\0")
    if not zoneT then return end
@@ -387,8 +397,12 @@ local function commandRegister(cmd, response, data, rawBody, deferredState)
       local existing=requestedCredential and db.credentialHashGetDeviceT(credentialHash(requestedCredential))
       if existing then
          if existing.zid ~= zoneT.zid then return authFailed(cmd) end
-         return success(cmd,200,{deviceId=existing.dkey,
-            name=fmt("%s.%s",existing.name,zoneT.zname),credential=requestedCredential})
+         local result={deviceId=existing.dkey,
+            name=fmt("%s.%s",existing.name,zoneT.zname),credential=requestedCredential}
+         if tonumber(existing.archived)==1 then
+            return checkIn(cmd,response,deferredState,existing,zoneT,result,data.ipAddress,existing.dns)
+         end
+         return success(cmd,200,result)
       end
       existing=explicitName and namePolicy == "exact" and db.nameGetDeviceT(zoneT.zid,name)
       if existing then
@@ -422,7 +436,10 @@ local function commandRegister(cmd, response, data, rawBody, deferredState)
                   credential=credential
                }
             end,
-            function() bindUpdateZone(zoneT,deferredState.log) end,
+            function()
+               deferredState.log(false,"Registered %s.%s",name,zoneT.zname)
+               bindUpdateZone(zoneT,deferredState.log)
+            end,
             function() enrollmentLocks[lockKey]=nil end
          )
       )
@@ -450,19 +467,9 @@ local function commandIsAvailable(cmd, _, data, rawBody)
 end
 
 local function commandIsRegistered(cmd, _, devT, zoneT, response, deferredState)
-   local peer = peername(cmd)
-   local defresp = deferResponse(response, deferredState)
-   local callback = writeCallback(deferredState.log, defresp, 200, {
-      registered=true,
-      deviceId=devT.dkey,
-      name=fmt("%s.%s", devT.name, zoneT.zname)
+   return checkIn(cmd,response,deferredState,devT,zoneT,{
+      registered=true,deviceId=devT.dkey,name=fmt("%s.%s",devT.name,zoneT.zname)
    })
-   if devT.wanAddr ~= peer then
-      db.updateAddress4Device(devT.dkey, devT.localAddr, peer, devT.dns,
-         callback)
-   else
-      db.updateTime4Device(devT.dkey, callback)
-   end
 end
 
 local function commandSetIpAddress(cmd, data, devT, zoneT, response, deferredState)
@@ -473,19 +480,11 @@ local function commandSetIpAddress(cmd, data, devT, zoneT, response, deferredSta
    if not validDnsType(dns) then
       return failure(cmd, 400, "invalid_dns_mode", "dns must be local, wan, or both.")
    end
-   local peer=peername(cmd)
-   local defresp = deferResponse(response, deferredState)
-   db.updateAddress4Device(devT.dkey, data.ipAddress, peer, dns,
-      writeCallback(
-         deferredState.log,
-         defresp,
-         200,
-         {name=fmt("%s.%s", devT.name, zoneT.zname)},
-         function() bindUpdateZone(zoneT,deferredState.log) end
-      ))
+   return checkIn(cmd,response,deferredState,devT,zoneT,
+      {name=fmt("%s.%s",devT.name,zoneT.zname)},data.ipAddress,dns)
 end
 
-local function commandSetAcmeRecord(cmd, data, devT, zoneT, _, diagnostic)
+local function commandSetAcmeRecord(cmd, data, devT, zoneT, response, diagnostic)
    local recordName = data.recordName
    local recordData = data.recordData
    if type(recordName) ~= "string" or #recordName > 253 then
@@ -506,20 +505,21 @@ local function commandSetAcmeRecord(cmd, data, devT, zoneT, _, diagnostic)
       return failure(cmd, 400, "invalid_timeout", "dnsResolveTimeoutMs is outside the allowed range.")
    end
 
-   local recsT = getRecsTfromZoneT(zoneT)
-   local recT = {}
-   recsT[devT.dkey] = recT
-   recT[recordName] = '"' .. recordData .. '"'
-   ba.timer(function()
-      if recsT[devT.dkey] == recT then
-         recsT[devT.dkey] = nil
-         local ok=pcall(bindUpdateZone,zoneT,diagnostic.log)
-         if not ok then diagnostic.log(true,"SharkTrust timed DNS cleanup failed") end
-      end
-   end):set(timeout + 10000, true)
-   bindUpdateZone(zoneT,diagnostic.log)
-   db.updateTime4Device(devT.dkey)
-   return success(cmd, 200, {set=true})
+   -- Validate the full challenge before an authenticated renewal restores DNS.
+   local function publish()
+      local recsT = getRecsTfromZoneT(zoneT)
+      local recT = {}
+      recsT[devT.dkey] = recT
+      recT[recordName] = '"' .. recordData .. '"'
+      ba.timer(function()
+         if recsT[devT.dkey] == recT then
+            recsT[devT.dkey] = nil
+            local ok=pcall(bindUpdateZone,zoneT,diagnostic.log)
+            if not ok then diagnostic.log(true,"SharkTrust timed DNS cleanup failed") end
+         end
+      end):set(timeout + 10000, true)
+   end
+   return checkIn(cmd,response,diagnostic,devT,zoneT,{set=true},nil,nil,publish)
 end
 
 local function commandRemoveAcmeRecord(cmd, _, devT, zoneT, response, diagnostic)
@@ -529,8 +529,12 @@ local function commandRemoveAcmeRecord(cmd, _, devT, zoneT, response, diagnostic
    return success(cmd, 200, {removed=true})
 end
 
-local function commandGetWan(cmd)
-   return success(cmd, 200, {ipAddress=peername(cmd)})
+local function commandGetWan(cmd, _, devT, zoneT, response, diagnostic)
+   local result={ipAddress=peername(cmd)}
+   if tonumber(devT.archived)==1 then
+      return checkIn(cmd,response,diagnostic,devT,zoneT,result)
+   end
+   return success(cmd,200,result)
 end
 
 local commandHandlers = {
@@ -543,15 +547,50 @@ local commandHandlers = {
 
 local zoneCommandHandlers={Register=commandRegister,IsAvailable=commandIsAvailable}
 
+local function connectReverse(cmd,devT,zoneT,log)
+   local function attach(sock)
+      if not sock then return end
+      -- The handshake can yield. A deletion or another archive during that
+      -- interval must not leave an unauthorized route in the bridge.
+      local current=db.credentialHashGetDeviceT(devT.v2credHash)
+      if not current or current.dkey~=devT.dkey or current.zid~=zoneT.zid or tonumber(current.archived)~=0 then
+         sock:close()
+         return
+      end
+      reverseConnection(zoneT,current,sock,log)
+   end
+   if tonumber(devT.archived)==0 then
+      cmd:setstatus(202)
+      cmd:flush()
+      return attach(ba.socket.req2sock(cmd))
+   end
+   -- The tunnel owns the socket. Acknowledge the upgrade off the database
+   -- writer and only after the original registration has been restored.
+   local peer=peername(cmd)
+   local sock=ba.socket.req2sock(cmd)
+   if not sock then return end
+   db.checkIn(devT,nil,peer,nil,function(ok,_,restored)
+      if not ok then sock:close() return end
+      if restored then
+         log(false,"Restored 1 device in zone %s",zoneT.zname)
+         if not pcall(bindUpdateZone,zoneT,log) then
+            log(true,"Device DNS refresh failed for zone %s",zoneT.zname)
+         end
+      end
+      ba.thread.run(function()
+         if not sock:write("HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n") then sock:close() return end
+         attach(sock)
+      end)
+   end)
+end
+
 local function command(cmd, response, deferredState)
    local valid,isReverse=methodAndTransport(cmd)
    if not valid then return end
    if isReverse then
       local _,devT,zoneT=deviceAuthentication(cmd,"",deferredState)
       if not devT then return end
-      cmd:setstatus(202)
-      cmd:flush()
-      return reverseConnection(zoneT,devT,ba.socket.req2sock(cmd),deferredState.log)
+      return connectReverse(cmd,devT,zoneT,deferredState.log)
    end
    local data, rawBody = readJson(cmd)
    if not data then return end

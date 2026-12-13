@@ -53,7 +53,6 @@ end
 local zoneName=zoneT.zname
 local ownerEmail=zoneT.admEmail
 local actor=userT.name or userT.email or "administrator"
-local peer=request:peername()
 local body=string.format([[
 You have requested to %s.
 
@@ -78,8 +77,8 @@ ba.thread.run(function()
       log(true,"Verification email delivery failed for %s in zone %s",purpose.description,zoneName)
       return deferredJson(defresp,503,{error="The verification email could not be sent. Please try again."})
    end
-   log(false,"Sent verification request to %s for zone %s by %s originating from %s",
-       purpose.description,zoneName,actor,peer)
+   log(false,"Sent verification request to %s for zone %s by %s",
+       purpose.description,zoneName,actor)
    deferredJson(defresp,200,{ok=true,expiresIn=600})
 end)
 ?>

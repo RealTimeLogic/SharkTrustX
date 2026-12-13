@@ -96,6 +96,7 @@ local function manageSecurityCode()
    local email = data.email and data.email:lower()
    if email and (db.getUserT(zoneT.zid, email) or email == zoneT.admEmail:lower()) then
       local peer = request:peername()
+      log(false,"Password reset request for zone %s and user %s",zoneT.zname,email)
       local function sendEmail()
          local send = require"log".sendmail
          send{
@@ -103,7 +104,6 @@ local function manageSecurityCode()
             to=email,
             body=fmt("A password reset request has been initiated from %s. You may simply discard this email if you did not initiate this request.\n\nTo reset your password, copy the following Security Code and paste the code into the web form.\n\nSecurity Code: %s", peer, encodeSecCode(secCode))
          }
-         log(false,"Password reset request for zone %s and user %s, originating from %s",zoneT.zname,email,peer) 
       end
       ba.thread.run(sendEmail)
    end

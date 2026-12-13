@@ -2,7 +2,6 @@
 
 local rTokensT={} -- key=tokenId, val=datetime
 local elevenHours = (11*60*60) * 1000 -- In milliseconds
-local getZoneName = require"ZoneDB".getZoneName
 local db = require"ZoneDB"
 
 local function peername(cmd)
@@ -29,14 +28,15 @@ local function createTimer(rToken)
 end
 
 local function cmdGetToken(cmd)
-   if not getZoneName(cmd:header"X-Key" or "") then
+   local zid=db.getZid4Zone(cmd:header"X-Key" or "")
+   if not zid then
       cmd:senderror(404)
       cmd:abort()
    end
    local dkey=cmd:header"X-Dev"
    if dkey then
       local devT = db.keyGetDeviceT(dkey)
-      if devT then
+      if devT and devT.zid==zid and not devT.v2credHash and tonumber(devT.archived)==0 then
          local peer=peername(cmd)
          if devT.wanAddr ~= peer then
             db.updateAddress4Device(devT.dkey,devT.localAddr,peer,devT.dns)

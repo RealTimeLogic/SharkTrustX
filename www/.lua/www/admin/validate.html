@@ -145,7 +145,7 @@ if request:method()=="POST" then
          local valid,rsp=checkDNS(domain)
          if not valid then return emitInvalidDNS(rsp) end
          if type(data.password)=="string" and #data.password>=8 and data.password == data.password2 then
-            local zkey=app.createZone(domain, email, data.password)
+            local zkey=app.createZone(domain,email,data.password,log)
             local function send()
                ba.thread.run(function() sendRegCompletedEmail(email,zkey,domain) end)
             end

@@ -354,17 +354,18 @@ local function remDnsRec(domain, dnsRecord)
 end
 
 
-local function createZone(zname, uname, pwd)
+local function createZone(zname,uname,pwd,clientLog)
+   local log=clientLog or log
    assert(app.validDomain(zname),"Invalid domain name")
    if db.getZoneKey(zname) then return nil, "zone exists" end
    local zoneT
-   zoneT=db.addZone(zname, uname, ha1(uname, pwd), function()
+   zoneT=db.addZone(zname, uname, ha1(uname, pwd), function(ok)
+      if ok then log(false,"New zone %s by %s",zname,uname) end
       -- Publish the zone file before BIND reads its new configuration.
       bindzonedb(zoneT)
       updateNamedConf()
-      execsbin("rndc","reconfig")
+      execsbin("rndc","reconfig",log)
       ba.timer(function() certUpdater.addZone(zname) end):set(20000,true)
-      log(false, "New zone %s : %s", zname, uname)
    end)
    return zoneT.zkey
 end
@@ -441,35 +442,45 @@ end -- scope
 
 
 -- Deletes all data related to zone
-local function deleteZone(zname)
+local function deleteZone(zname,clientLog)
+   local log=clientLog or log
    local zkey=db.getZoneKey(zname)
    if not zkey then
       return log(true, "Terminating zone warn: cannot find %s",zname)
    end
-   db.removeZone(zkey,function()
+   db.removeZone(zkey,function(ok)
+      if ok then log(false,"Removed zone %s",zname) end
       removeBindFile(mkFullZname(zname)) -- Delete bind's zone config file
       updateNamedConf()
-      execsbin("rndc","reconfig")
+      execsbin("rndc","reconfig",log)
       certUpdater.removeZone(zname)
       RevConRecsT[zname]=nil
    end)
 end
 
-local function deleteDevice(zoneT, dkey, func,clientLog)
+local function deleteDevice(zoneT, dkey, func,clientLog,archive)
    local log=clientLog or log
    db.removeDevice(dkey, function(ok,err)
       local bindOk=true
-      if ok then bindOk,err=pcall(bindUpdateZone,zoneT,log) end
+      if ok then
+         getRecsTfromZoneT(zoneT)[dkey]=nil
+         log(false,archive and "Archived 1 device in zone %s" or "Removed 1 device from zone %s",zoneT.zname)
+         bindOk,err=pcall(bindUpdateZone,zoneT,log)
+      end
       if not bindOk then log(true,"Device DNS refresh failed for zone %s",zoneT.zname) end
       if func then func(ok,err,bindOk) end
-   end)
+   end,archive)
 end
 
 local function deleteInactiveDevices(zoneT,cutoff,eligible,func,clientLog)
    local log=clientLog or log
    db.removeInactiveDevices(zoneT.zid,cutoff,eligible,function(ok,result)
       local bindOk,bindErr=true
-      if ok then bindOk,bindErr=pcall(bindUpdateZone,zoneT,log) end
+      if ok then
+         local records=getRecsTfromZoneT(zoneT)
+         for _,device in ipairs(result) do records[device.dkey]=nil end
+         bindOk,bindErr=pcall(bindUpdateZone,zoneT,log)
+      end
       if not bindOk then log(true,"Inactive-device DNS refresh failed for zone %s",zoneT.zname) end
       if func then func(ok,result,bindOk,bindErr) end
    end)
@@ -521,11 +532,13 @@ local function getDnsType(hT)
 end
 
 
-local function lookupDev(cmd,hT,diagnostic)
+local function lookupDev(cmd,hT,zoneT,diagnostic)
    local dkey=hT["X-Dev"]
    if not dkey then return errorRsp(cmd, 400, "No X-Dev") end
    local devT = db.keyGetDeviceT(dkey)
-   if not devT then return errorRsp(cmd,404,"Unknown X-Dev") end
+   if not devT or devT.zid~=zoneT.zid or devT.v2credHash or tonumber(devT.archived)~=0 then
+      return errorRsp(cmd,404,"Unknown X-Dev")
+   end
    ClientLog.device(diagnostic.context,devT,hT["X-IpAddress"])
    return dkey, devT
 end
@@ -559,8 +572,9 @@ end
 
 
 -- Client "Register" device command
-local function legacyDnsCallback(zoneT,diagnostic)
-   return function()
+local function legacyDnsCallback(zoneT,diagnostic,registeredName)
+   return function(committed)
+      if committed and registeredName then diagnostic.log(false,"Registered %s.%s",registeredName,zoneT.zname) end
       local ok=pcall(bindUpdateZone,zoneT,diagnostic.log)
       if not ok then diagnostic.log(true,"BACME DNS refresh failed for zone %s",zoneT.zname) end
    end
@@ -582,14 +596,14 @@ local function cmdRegister(cmd,hT,zkey,zoneT,diagnostic)
       ix,orgn=0,rname
       while db.nameGetDeviceT(zoneT.zid,rname) do ix=ix+1 rname=fmt("%s%d",orgn,ix) end
    end
-   local dkey=db.addDevice(zoneT.zkey,name,rname,ip,peername(cmd),getDnsType(hT),hT["X-Info"] or "",legacyDnsCallback(zoneT,diagnostic))
+   local dkey=db.addDevice(zoneT.zkey,name,rname,ip,peername(cmd),getDnsType(hT),hT["X-Info"] or "",legacyDnsCallback(zoneT,diagnostic,name))
    rsp(cmd, {["X-Dev"]=dkey, ["X-Name"]=fmt("%s.%s",name,zoneT.zname)})
 end
 
 
 -- Client "IsRegistered" device command
 local function cmdIsRegistered(cmd,hT,zkey,zoneT,diagnostic)
-   local dkey,devT = lookupDev(cmd,hT,diagnostic)
+   local dkey,devT = lookupDev(cmd,hT,zoneT,diagnostic)
    if not dkey then return end
    local peer = peername(cmd)
    if devT.wanAddr ~= peer then
@@ -608,7 +622,7 @@ end
 
 -- Client "SetIpAddress" device command
 local function cmdSetIpAddress(cmd,hT,zkey,zoneT,diagnostic)
-   local dkey,devT = lookupDev(cmd,hT,diagnostic)
+   local dkey,devT = lookupDev(cmd,hT,zoneT,diagnostic)
    if not dkey then return end
    local ip=getAndCheckIp(cmd,hT)
    if not ip then return end
@@ -624,7 +638,7 @@ end
 
 -- Client "SetAcmeRecord" device command
 local function cmdSetAcmeRecord(cmd,hT,zkey,zoneT,diagnostic)
-   local dkey,devT = lookupDev(cmd,hT,diagnostic)
+   local dkey,devT = lookupDev(cmd,hT,zoneT,diagnostic)
    if not dkey then return end
    local rname=hT['X-RecordName']
    local rdata=hT['X-RecordData']
@@ -646,7 +660,7 @@ end
 
 -- Client "RemoveAcmeRecord" device command
 local function cmdRemoveAcmeRecord(cmd,hT,zkey,zoneT,diagnostic)
-   local dkey,devT = lookupDev(cmd,hT,diagnostic)
+   local dkey,devT = lookupDev(cmd,hT,zoneT,diagnostic)
    if not dkey then return end
    local recsT=getRecsTfromZoneT(zoneT)
    recsT[dkey] = nil
@@ -661,7 +675,7 @@ local function cmdGetWan(cmd,hT,zkey,zoneT)
 end
 
 local function cmdRevCon(cmd,hT,zkey,zoneT,diagnostic)
-   local dkey,devT = lookupDev(cmd,hT,diagnostic)
+   local dkey,devT = lookupDev(cmd,hT,zoneT,diagnostic)
    if not dkey then return end
    cmd:setstatus(202)
    cmd:flush()
@@ -785,7 +799,7 @@ local function delayedLoad()
    else
       certUpdater.start(domainsL, setDnsRec, remDnsRec,admEmail,acmeOP)
    end
-   log(false, "Ready %s", os.date())
+   log(false,"Ready %s (%s)",os.date(),isPrivateIP and "on premises" or "public")
 end
 -- Export:
 app.ha1=ha1
@@ -939,12 +953,12 @@ do -- SSO zone cache
             local msg=event.message..(event.expires and " Expiration: "..event.expires or "")
             log(false,"SSO %s: %s",host,msg)
             ba.thread.run(function()
-               local ok,err=require"log".sendmail{
+               local ok=require"log".sendmail{
                   to=zoneT.admEmail,
                   subject="Microsoft Entra credential: "..event.kind,
                   body=msg.."\n\nZone: "..host
                }
-               if not ok then log(true,"SSO notification email failed for %s: %s; %s",host,err,msg) end
+               if not ok then log(true,"SSO notification email failed for %s: %s",host,msg) end
             end)
          end
          local function savecredential(secret,metadata,done)

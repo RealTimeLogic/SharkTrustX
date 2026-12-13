@@ -95,13 +95,13 @@ local function getCertExpDate(domainname, cert)
          end)
    if not tzto then
       if cert then -- if created. Not yet created OK
-         log(true, "UTCTime parse error for:\n%s",cert)
+         log(true,"UTCTime parse error for certificate %s",domainname)
       end
       return ba.datetime"MIN"
    end
    local exptime = ba.parsecerttime(tzto)
    if exptime ~= 0 then return ba.datetime(exptime) end
-   log(true, "UTCTime parse error for: %s\n%s",tzto,cert)
+   log(true,"UTCTime parse error for certificate %s",domainname)
    return ba.datetime"MIN"
 end
 
@@ -179,7 +179,7 @@ end
 local function checkIfWildCertExp(name, minDate)
    local c=rCert(name,true)
    if not c then return true end
-   local expDate=getCertExpDate(nil, c)
+   local expDate=getCertExpDate("*."..name,c)
    return expDate < minDate
 end
 
@@ -247,7 +247,7 @@ local function start(domainsL, setDnsRecCB, remDnsRecCB, aEmail, op)
             loadCert(certsL,zonesT,true)
             if #certsL > 0 then
                install(certsL,function(ok,problem)
-                  if not ok then log(true,"Creating shark-cert failed: %s",tostring(problem)) end
+                  if not ok then log(true,"Cannot load portal certificates: %s",tostring(problem)) end
                end)
             else
                log(false,"Warn: no certificates to load!")

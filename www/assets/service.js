@@ -20,7 +20,7 @@ const details=`
   <tr><td>Key:</td><td>{3}</td></tr>
   {4}
 </tbody></table>
-<div class="mx-auto" style="width: 200px;">{5}</div>
+<div class="d-flex flex-wrap justify-content-center">{5}</div>
 </td></tr>
 `;
 
@@ -38,7 +38,7 @@ const detailsRC=`
   <tr><td>RC Active Conns:</td><td>{7}</td></tr>
   {8}
 </tbody></table>
-<div class="mx-auto" style="width: 200px;">{9}</div>
+<div class="d-flex flex-wrap justify-content-center">{9}</div>
 </td></tr>
 `;
 
@@ -50,8 +50,12 @@ const editrname=`
 `;
 const rname=`<tr><td>RC Name:</td><td>{0}</td></tr>`;
 
-const rembut=
-    '<button type="button" class="btn btn-danger" data-action="remove">Remove Device</button>';
+function deviceActions(rsp) {
+    if (!rsp.canrem || !addRemoveButton) return "";
+    const archive = '<button type="button" class="btn btn-primary" data-action="archive">Archive until reconnect</button> ';
+    return (rsp.canarchive ? archive : "") +
+        '<button type="button" class="btn btn-danger" data-action="delete">Delete permanently</button>';
+}
 
 $(function() {
   function etoast(msg) {
@@ -91,14 +95,14 @@ $(function() {
                         detailsRC,
                         (new Date(rsp.regTime*1000)).toLocaleString(),
                         (new Date(rsp.accessTime*1000)).toLocaleString(),
-                        rsp.info ? rsp.info : "Not provided",
+                        '<span class="device-info"></span>',
                         rsp.dkey ? rsp.dkey : "Hidden",
                         rsp.active ? '<a style="color:red" target="blank" href="https://'+rsp.fqn+'">'+rsp.dz+'</a>' : rsp.fqn,
                         rsp.active ? "Yes" : "No",
                         (new Date(rsp.lastActiveTime*1000)).toLocaleString(),
                         rsp.activeCons,
                         insertRname(setrname,rsp.rname),
-                        rsp.canrem && addRemoveButton ? rembut : ""
+                        deviceActions(rsp)
                         ));
                 }
                 else
@@ -107,11 +111,12 @@ $(function() {
                         details,
                         (new Date(rsp.regTime*1000)).toLocaleString(),
                         (new Date(rsp.accessTime*1000)).toLocaleString(),
-                        rsp.info ? rsp.info : "Not provided",
+                        '<span class="device-info"></span>',
                         rsp.dkey ? rsp.dkey : "Hidden",
                         insertRname(setrname,rsp.rname),
-                        rsp.canrem && addRemoveButton ? rembut : ""));
+                        deviceActions(rsp)));
                 }
+                trE.next().find(".device-info").text(rsp.info || "Not provided");
                 if(setrname) {
                   trE.next().find('button[data-action="save"]').click(function() {
                     $.ajax({url:"rpc/setrname.lsp",type:"POST",dataType:"json",
@@ -129,16 +134,18 @@ $(function() {
                   });
                 }
                 if(rsp.canrem) {
-                    trE.next().find('button[data-action="remove"]').click(function() {
-                        if(!window.confirm('Permanently remove device "'+name+'"?')) return;
+                    trE.next().find('button[data-action="archive"],button[data-action="delete"]').click(function() {
+                        const action = this.dataset.action;
+                        const message = action === "archive" ?
+                            "Archive " + name + " until reconnect? Its name stays reserved. DNS and reverse access can resume after authenticated check-in." :
+                            "Permanently delete " + name + "? The device will need fresh enrollment.";
+                        if (!window.confirm(message)) return;
                         $.ajax({url:"rpc/deletedevice.lsp",type:"POST",dataType:"json",
-                          data:{name:name,csrf:deviceActionCsrf}})
+                          data:{name:name,csrf:deviceActionCsrf,action:action}})
                           .done(function(rsp) {
                             if(rsp.ok) {
-                                $("#details").remove();
-                                lastErrowE=null;
-                                trE.remove();
-                                if(rsp.warning) portalToast.warning(rsp.warning);
+                                if(rsp.warning) window.alert(rsp.warning);
+                                location.reload();
                             }
                             else
                               etoast(rsp.err ? rsp.err : "Operation failed");

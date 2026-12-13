@@ -92,14 +92,16 @@ compatibility decision, not documentation cleanup.
 
 ## Database and migrations
 
-`CreateDB.lua` creates schema version 1.5 and migrates older supported schemas
-at startup. The principal tables are:
+`CreateDB.lua` creates schema version 1.6 and migrates supported databases
+at startup. The upgrade from 1.5 adds the `archived` flag and keeps existing
+devices active. Back up the database before upgrading and restore that backup
+if you roll back.
 
 | Table | Content |
 | --- | --- |
 | `config` | Schema version and retained configuration values. |
 | `zones` | Zone name, administrator, enrollment credentials, registration options, reverse prefix, and Entra configuration. |
-| `devices` | Device name, legacy key, local and WAN addresses, DNS mode, current credential verifier, registration time, and last access. |
+| `devices` | Device name, legacy key, local and WAN addresses, DNS mode, current credential verifier, archive status, registration time and last access. |
 | `users` | Zone users, password verifier, role, registration time, and last access. |
 | `UsersDevAccess` | Per-user device access assignments. |
 
