@@ -72,9 +72,9 @@ local function manageUser(email)
   <thead class="themebg"><th>Name</th><th>IP Addr</th><th>Access</th><th>Details</th></thead>
   <tbody class="devtab">
 <?lsp
-   for devT in db.getDevices4Wan(zoneT.zid,wanAddr,true) do
+   for devT in db.getDevices4Wan(zoneT.zid,wanAddr) do
       response:write('<tr><td class="name">',devT.name,
-                     '</td><td>',devT.localAddr,tonumber(devT.archived)==1 and ' (Archived)' or '',
+                     '</td><td>',devT.localAddr,
                      '</td>',
                      '<td>',
                      '<input name="',devT.did,'" type="checkbox"', devsAccessT[devT.did] and ' checked' or '','>',

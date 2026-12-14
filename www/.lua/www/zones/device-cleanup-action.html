@@ -41,42 +41,58 @@ end
 local action=data.action
 local actor=userT.name or userT.email or "administrator"
 if action == "preview" then
+   local mode=data.mode or "archive"
+   if not sensitive.validCleanupMode(mode) then
+      return sendJson(400,{error="Choose an action."})
+   end
    local date=type(data.date) == "string" and data.date or ""
-   local year,month,day=date:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
-   local cutoff=date.."T00:00:00Z"
-   local valid,parsed=pcall(ba.datetime,cutoff)
+   local formatOk=date:match("^%d%d%d%d%-%d%d%-%d%d$")
+   -- Compare the UTC date prefix so fractional seconds at midnight stay excluded.
+   local cutoff=date
+   local valid,parsed=pcall(ba.datetime,date.."T00:00:00Z")
    local today=(ba.datetime"NOW":tostring()):sub(1,10)
-   if not year or not valid or not parsed or parsed:tostring():sub(1,10) ~= date or date >= today then
+   if not formatOk or not valid or not parsed or parsed:tostring():sub(1,10) ~= date or date >= today then
       return sendJson(400,{error="Choose a valid date in the past."})
    end
-   local devices,err=db.getInactiveDevices(zoneT.zid,cutoff)
+   local devices,err=db.getInactiveDevices(zoneT.zid,cutoff,mode)
    if not devices then
       log(true,"Inactive-device preview failed for zone %s",zoneT.zname)
       return sendJson(503,{error="The database query did not complete. Please try again."})
    end
-   local previewId,expires=sensitive.createCleanupPreview(session,zoneT.zid,cutoff,devices)
-   local public={}
-   for _,device in ipairs(devices) do
-      public[#public+1]={name=device.name,accessTime=device.accessTime}
+   local items,public,archived,legacy={},{},0,0
+   for _,d in ipairs(devices) do
+      if mode=="archive" and tonumber(d.archived)==1 then
+         archived=archived+1
+      elseif mode=="archive" and tonumber(d.recoverable)~=1 then
+         legacy=legacy+1
+      else
+         items[#items+1]={dkey=d.dkey,accessTime=d.accessTime,archived=d.archived}
+         public[#public+1]={name=d.name,ip=d.localAddr,last=d.accessTime,
+            archived=tonumber(d.archived)==1,legacy=tonumber(d.recoverable)~=1}
+      end
    end
+   local previewId,expires=sensitive.createCleanupPreview(session,zoneT.zid,cutoff,mode,items)
    log(false,"Previewed %d inactive device%s for zone %s by %s",
        #public,#public==1 and "" or "s",zoneT.zname,actor)
-   return sendJson(200,{previewId=previewId,expires=expires,count=#public,devices=public})
-elseif action == "remove" then
-   local cutoff,eligible=sensitive.consumeCleanupPreview(session,data.previewId,zoneT.zid)
+   return sendJson(200,{previewId=previewId,expires=expires,count=#public,devices=public,archived=archived,legacy=legacy})
+elseif action == "apply" then
+   local cutoff,items=sensitive.consumeCleanupPreview(session,zoneT.zid,data)
    if not cutoff then
-      return sendJson(409,{error="This preview has expired or was already used. Preview the devices again."})
+      return sendJson(409,{error="This preview is no longer valid. Preview the devices again."})
    end
+   local eligible={}
+   for _,item in ipairs(items) do eligible[item.dkey]=item end
+   local mode,zname=data.mode,zoneT.zname
    local defresp=response:deferred()
-   app.deleteInactiveDevices(zoneT,cutoff,eligible,function(ok,rows,bindOk)
+   app.changeInactiveDevices(zoneT,cutoff,eligible,mode,function(ok,rows,bindOk)
       if not ok then
-         log(true,"Inactive-device removal failed for zone %s by %s",zoneT.zname,actor)
-         return deferredJson(defresp,503,{error="The database write did not complete. No devices were removed."})
+         log(true,"Inactive-device cleanup failed for zone %s by %s",zname,actor)
+         return deferredJson(defresp,503,{error="The database write did not complete. No devices were changed."})
       end
-      log(false,"Removed %d inactive device%s from zone %s by %s",
-          #rows,#rows==1 and "" or "s",zoneT.zname,actor)
-      local result={removed=#rows}
-      if not bindOk then result.warning="The devices were removed, but DNS could not be refreshed immediately." end
+      log(false,mode=="archive" and "Archived %d inactive device%s in zone %s by %s" or
+          "Removed %d inactive device%s from zone %s by %s",#rows,#rows==1 and "" or "s",zname,actor)
+      local result={changed=#rows,skipped=#items-#rows}
+      if not bindOk then result.warning="Changes saved. DNS could not be refreshed immediately." end
       deferredJson(defresp,200,result)
    end,log)
    return

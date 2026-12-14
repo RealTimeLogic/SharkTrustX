@@ -2,7 +2,7 @@
 
 local dname=request:data"name"
 local db = require"ZoneDB"
-local zoneT=db.znameGetZoneT(request:header"host")
+local zoneT=db.znameGetZoneT(request:domain())
 if request:user() and zoneT and dname then
    local devT=db.nameGetDeviceT(zoneT.zid, dname)
    if devT then
@@ -21,6 +21,7 @@ if request:user() and zoneT and dname then
             rname = devT.rname and 0~=#devT.rname and devT.rname,
             setrname=power,
             canrem = power,
+            archived = tonumber(devT.archived)==1,
             canarchive = power and devT.v2credHash~=nil and tonumber(devT.archived)==0,
          }
          if dz then

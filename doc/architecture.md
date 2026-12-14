@@ -115,15 +115,19 @@ callback reports the committed result.
 
 ## Device cleanup
 
-Zone administrators open `cleanup.html`, choose a cutoff date, and request a
-preview. The server selects devices whose last access is before that cutoff and
-stores a short-lived preview in the authenticated session. Removal requires an
-acknowledgement and the exact preview identifier. The database operation
-removes only the previewed rows that are still eligible in the same zone, then
-clears reverse state and rebuilds BIND data.
+Zone administrators open `cleanup.html` and preview an action for one zone.
+The default action archives inactive devices with individual credentials.
+It retains user assignments and the credential verifier. Permanent deletion
+requires its own preview and acknowledgement and removes both.
 
-This preview-and-consume design prevents a broad, stale client request from
-silently expanding its deletion set.
+The authenticated session holds the action, archive filter, zone, cutoff and
+ordered device identities for five minutes. For **Only archived devices**, the
+preview and the writer both require an archived registration with a last
+contact before the cutoff. Confirmation supplies a single-use preview ID,
+an explicit action acknowledgement and one selection bit per row. The writer
+matches the device key, last access and archive state and excludes active
+reverse connections. After commit, the portal clears reverse state and
+temporary TXT records and rebuilds BIND data.
 
 ## Sensitive zone actions
 

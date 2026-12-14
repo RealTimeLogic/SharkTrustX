@@ -168,9 +168,9 @@ end
 
 -- Get all devices for zone that are part of the WAN "wanAddr"
 --Returns iterator, which returns devT
-local function getDevices4Wan(zid, wanAddr, includeArchived)
-   local sql = fmt("* FROM devices WHERE wanAddr=%s AND zid=%s%s ORDER BY name ASC",
-      quote(wanAddr),zid,includeArchived and "" or " AND archived=0")
+local function getDevices4Wan(zid, wanAddr)
+   local sql = fmt("* FROM devices WHERE wanAddr=%s AND zid=%s AND archived=0 ORDER BY name ASC",
+      quote(wanAddr),zid)
    return sqlIter(sql,true)
 end
 
@@ -237,7 +237,7 @@ end
 local function getWanL(zid)
    local conn = openConn()
    local list = {}
-   local sql = fmt("%s%s", "DISTINCT wanAddr FROM devices where zid=", zid)
+   local sql = fmt("DISTINCT wanAddr FROM devices WHERE archived=0 AND zid=%s", zid)
    for wanAddr in su.iter(conn, sql) do
       tinsert(list, wanAddr)
    end
@@ -504,12 +504,19 @@ local function removeDevice(dkey, func, archive)
    end,func)
 end
 
-local function getInactiveDevices(zid,cutoff)
+-- Use the same zone, cutoff and archive filter in both the preview and the writer.
+local function inactiveRows(conn,zid,cutoff,mode)
+   local filter=mode=="deleteArchived" and " AND archived=1" or ""
+   return su.iter(conn,fmt(
+      "did,name,dkey,accessTime,localAddr,archived,v2credHash IS NOT NULL AS recoverable "..
+      "FROM devices WHERE zid=%s AND accessTime < %s%s ORDER BY accessTime,name COLLATE NOCASE",
+      zid,quote(cutoff),filter),true)
+end
+
+local function getInactiveDevices(zid,cutoff,mode)
    local conn=openConn()
    local rows={}
-   local next=su.iter(conn,fmt(
-      "did,name,dkey,accessTime FROM devices WHERE zid=%s AND accessTime < %s ORDER BY accessTime,name COLLATE NOCASE",
-      zid,quote(cutoff)),true)
+   local next=inactiveRows(conn,zid,cutoff,mode)
    while true do
       local row,err=next()
       if not row then
@@ -525,12 +532,11 @@ local function getInactiveDevices(zid,cutoff)
    end
 end
 
-local function removeInactiveDevices(zid,cutoff,eligible,func)
+local function changeInactiveDevices(zid,cutoff,eligible,mode,func)
    dbTask(function(conn,commit)
+      assert(mode=="archive" or mode=="delete" or mode=="deleteArchived")
       local rows={}
-      local next=su.iter(conn,fmt(
-         "did,name,dkey,accessTime FROM devices WHERE zid=%s AND accessTime < %s ORDER BY accessTime,name COLLATE NOCASE",
-         zid,quote(cutoff)),true)
+      local next=inactiveRows(conn,zid,cutoff,mode)
       while true do
          local row,err=next()
          if not row then
@@ -538,19 +544,25 @@ local function removeInactiveDevices(zid,cutoff,eligible,func)
             break
          end
          local _,active=rcBridge.getDevInfo(row.dkey)
-         if not active and eligible[tostring(row.did)] then rows[#rows+1]=row end
+         -- A deleted row's numeric id can be reused. Match the original device and state.
+         local item=eligible[row.dkey]
+         if not active and item and item.accessTime==row.accessTime and item.archived==row.archived
+            and (mode~="archive" or (tonumber(row.recoverable)==1 and tonumber(row.archived)==0)) then
+            rows[#rows+1]=row
+         end
       end
 
       if #rows > 0 then
          local ids={}
          for _,row in ipairs(rows) do ids[#ids+1]=assert(tonumber(row.did)) end
          local idList=table.concat(ids,",")
-         local ok,err,err2=conn:execute("DELETE FROM UsersDevAccess WHERE did IN ("..idList..")")
-         if not ok then error(err2 or err) end
-         ok,err,err2=conn:execute(fmt(
-            "DELETE FROM devices WHERE zid=%s AND did IN (%s) AND accessTime < %s",
-            zid,idList,quote(cutoff)))
-         if not ok then error(err2 or err) end
+         local where=fmt(" WHERE zid=%s AND did IN (%s) AND accessTime < %s",zid,idList,quote(cutoff))
+         if mode=="archive" then
+            assert(conn:execute("UPDATE devices SET archived=1"..where.." AND archived=0 AND v2credHash IS NOT NULL")==#rows)
+         else
+            assert(conn:execute("DELETE FROM UsersDevAccess WHERE did IN ("..idList..")"))
+            assert(conn:execute("DELETE FROM devices"..where)==#rows)
+         end
       end
       local ok,err=commit()
       if not ok then error(err) end
@@ -633,7 +645,7 @@ return {
    getDevices4User=getDevices4User, -- (uid)
    getDevices4Wan = getDevices4Wan, -- (zid, wanAddr)
    getDevices4ZoneT = getDevices4ZoneT, -- (zid)
-   getInactiveDevices=getInactiveDevices, -- (zid, cutoff)
+   getInactiveDevices=getInactiveDevices, -- (zid, cutoff, mode)
    getUserT = getUserT, -- (zid, email)
    getUsers=getUsers, -- (zid)
    getWanL = getWanL, -- (zid)
@@ -648,7 +660,7 @@ return {
    nameGetDeviceT = nameGetDeviceT, -- (zid, name)
    checkIn = checkIn,
    removeDevice = removeDevice, -- (dkey, func, archive)
-   removeInactiveDevices=removeInactiveDevices, -- (zid, cutoff, eligible, func)
+   changeInactiveDevices=changeInactiveDevices, -- (zid, cutoff, eligible, mode, func)
    removeUsers=removeUsers, -- (uidL)
    removeZone = removeZone, -- (zkey)
    setAutoReg=setAutoReg, -- (zid, enable)

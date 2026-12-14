@@ -1,162 +1,96 @@
-
-
-/* formatString('You have {0} cars and {1} bikes', 'two', 'three')
- * returns 'You have two cars and three bikes'
-*/
-const formatString = (str, ...params) => {
-    for (let i = 0; i < params.length; i++) {
-        var reg = new RegExp("\\{" + i + "\\}", "gm");
-        str = str.replace(reg, params[i]);
+$(function () {
+  "use strict";
+  const manage = typeof deviceActionCsrf !== "undefined";
+  let active, sequence = 0;
+  function collapse() {
+    if (active) {
+      active.attr("aria-expanded", "false").find(".arrow").removeClass("uarrow").addClass("darrow");
+      $("#details").remove();
+      active = null;
     }
-    return str;
-};
-
-const details=`
-<tr id="details"><td colspan=3>
-<table class="table themebg"><tbody>
-  <tr><td>Registered:</td><td>{0}</td></tr>
-  <tr><td>Last Access:</td><td>{1}</td></tr>
-  <tr><td>Details:</td><td>{2}</td></tr>
-  <tr><td>Key:</td><td>{3}</td></tr>
-  {4}
-</tbody></table>
-<div class="d-flex flex-wrap justify-content-center">{5}</div>
-</td></tr>
-`;
-
-
-const detailsRC=`
-<tr id="details"><td colspan=3>
-<table class="table themebg"><tbody>
-  <tr><td>Registered:</td><td>{0}</td></tr>
-  <tr><td>Last Access:</td><td>{1}</td></tr>
-  <tr><td>Details:</td><td>{2}</td></tr>
-  <tr><td>Key:</td><td>{3}</td></tr>
-  <tr><td>Active RC Name:</td><td style="word-break: break-all">{4}</td></tr>
-  <tr><td>RC Active:</td><td>{5}</td></tr>
-  <tr><td>RC Last Connection:</td><td>{6}</td></tr>
-  <tr><td>RC Active Conns:</td><td>{7}</td></tr>
-  {8}
-</tbody></table>
-<div class="d-flex flex-wrap justify-content-center">{9}</div>
-</td></tr>
-`;
-
-const editrname=`
-  <tr>
-   <td>RC Name:</td>
-   <td><input type="text" style="min-width:250px" placeholder="Set a name or get a random URL" value="{0}"/><button data-action="save" style="margin-left:1em" type="button" class="btn btn-primary">Save</button></td>
-  </tr>
-`;
-const rname=`<tr><td>RC Name:</td><td>{0}</td></tr>`;
-
-function deviceActions(rsp) {
-    if (!rsp.canrem || !addRemoveButton) return "";
-    const archive = '<button type="button" class="btn btn-primary" data-action="archive">Archive until reconnect</button> ';
-    return (rsp.canarchive ? archive : "") +
-        '<button type="button" class="btn btn-danger" data-action="delete">Delete permanently</button>';
-}
-
-$(function() {
-  function etoast(msg) {
-    portalToast.error(msg);
-  };
-  function insertRname(set,name) {
-    if(set)
-      return formatString(editrname,name ? name : "");
-    else
-      return formatString(rname,name ? name : "'Random URL'");
-  };
-    if(typeof addRemoveButton == 'undefined') addRemoveButton=false;
-    let lastErrowE=null;
-    let lastIndex=-1;
-    $(".devtab > tr").each(function(index) {
-        const trE=$(this);
-        let name=$(".name", this).text()
-        let up=false;
-        $(".info", this).click(function() {
-            const arrowE=$("div",this);
-            if(lastErrowE) {
-                lastErrowE.removeClass("uarrow").addClass("darrow");
-                $("#details").remove();
-                lastErrowE=null;
-                if(lastIndex == index) {
-                    lastIndex=-1;
-                    return
-                }
-            }
-            $.getJSON("rpc/details.lsp", {name:name}, function(rsp) {
-                arrowE.removeClass("darrow").addClass("uarrow");
-                lastErrowE=arrowE;
-                let setrname = rsp.setrname ? window.location.pathname.includes('manage') : false
-                if(rsp.dz)
-                {
-                    trE.after(formatString(
-                        detailsRC,
-                        (new Date(rsp.regTime*1000)).toLocaleString(),
-                        (new Date(rsp.accessTime*1000)).toLocaleString(),
-                        '<span class="device-info"></span>',
-                        rsp.dkey ? rsp.dkey : "Hidden",
-                        rsp.active ? '<a style="color:red" target="blank" href="https://'+rsp.fqn+'">'+rsp.dz+'</a>' : rsp.fqn,
-                        rsp.active ? "Yes" : "No",
-                        (new Date(rsp.lastActiveTime*1000)).toLocaleString(),
-                        rsp.activeCons,
-                        insertRname(setrname,rsp.rname),
-                        deviceActions(rsp)
-                        ));
-                }
-                else
-                {
-                    trE.after(formatString(
-                        details,
-                        (new Date(rsp.regTime*1000)).toLocaleString(),
-                        (new Date(rsp.accessTime*1000)).toLocaleString(),
-                        '<span class="device-info"></span>',
-                        rsp.dkey ? rsp.dkey : "Hidden",
-                        insertRname(setrname,rsp.rname),
-                        deviceActions(rsp)));
-                }
-                trE.next().find(".device-info").text(rsp.info || "Not provided");
-                if(setrname) {
-                  trE.next().find('button[data-action="save"]').click(function() {
-                    $.ajax({url:"rpc/setrname.lsp",type:"POST",dataType:"json",
-                      data:{dname:name,rname:$(this).prev("input").val(),csrf:deviceActionCsrf}})
-                       .done(function(rsp) {
-                         if(rsp.ok) {
-                           arrowE.removeClass("uarrow").addClass("darrow");
-                           $("#details").remove();
-                         }
-                         else
-                           etoast(rsp.err ? rsp.err : "Operation failed");
-                       }).fail(function(xhr) {
-                         etoast(xhr.responseJSON && xhr.responseJSON.err ? xhr.responseJSON.err : "Operation failed");
-                       });
-                  });
-                }
-                if(rsp.canrem) {
-                    trE.next().find('button[data-action="archive"],button[data-action="delete"]').click(function() {
-                        const action = this.dataset.action;
-                        const message = action === "archive" ?
-                            "Archive " + name + " until reconnect? Its name stays reserved. DNS and reverse access can resume after authenticated check-in." :
-                            "Permanently delete " + name + "? The device will need fresh enrollment.";
-                        if (!window.confirm(message)) return;
-                        $.ajax({url:"rpc/deletedevice.lsp",type:"POST",dataType:"json",
-                          data:{name:name,csrf:deviceActionCsrf,action:action}})
-                          .done(function(rsp) {
-                            if(rsp.ok) {
-                                if(rsp.warning) window.alert(rsp.warning);
-                                location.reload();
-                            }
-                            else
-                              etoast(rsp.err ? rsp.err : "Operation failed");
-                          }).fail(function(xhr) {
-                            etoast(xhr.responseJSON && xhr.responseJSON.err ? xhr.responseJSON.err : "Operation failed");
-                          });
-                    });
-                }
-                up=true;
-                lastIndex = index;
-            });
-        })
+  }
+  function error(xhr) {
+    portalToast.error(xhr.responseJSON?.err || "Unable to complete the request.");
+  }
+  function post(url, fields, done) {
+    return $.ajax({url, type: "POST", dataType: "json", data: {...fields, csrf: deviceActionCsrf}})
+      .done(rsp => {
+        if (rsp.ok) done(rsp);
+        else portalToast.error(rsp.err || "Unable to update the device.");
+      }).fail(error);
+  }
+  function show(row, name, rsp) {
+    const cell = $("<td>").attr("colspan", row.children().length);
+    const details = $('<tr id="details" class="device-details">').append(cell);
+    const facts = $('<div class="device-facts">').appendTo(cell);
+    const date = value => new Date(value * 1000).toLocaleString();
+    function fact(label, value) {
+      const field = $('<div class="device-field">').appendTo(facts);
+      field.append($("<strong>").text(label));
+      if (value instanceof $) field.append(value);
+      else field.append(document.createTextNode(String(value)));
+    }
+    fact("Registered", date(rsp.regTime));
+    fact("Last contact", date(rsp.accessTime));
+    fact("Details", rsp.info || "Not provided");
+    if (rsp.dkey) {
+      fact("Device key", $("<details>").append($("<summary>").text("Show key"), $("<code>").text(rsp.dkey)));
+    }
+    if (rsp.dz) {
+      const link = $("<a>").attr({target: "_blank", rel: "noopener", href: "https://" + rsp.fqn}).text(rsp.fqn);
+      fact("Reverse address", rsp.active ? link : rsp.fqn);
+      fact("Reverse connection", rsp.active ? "Active" : "Offline");
+      fact("Last connection", date(rsp.lastActiveTime));
+      fact("Active connections", rsp.activeCons);
+    }
+    if (manage && rsp.setrname) {
+      const editor = $('<div class="device-editor">').appendTo(cell);
+      const input = $('<input id="reverse-name" type="text" placeholder="Leave blank for a random URL">').val(rsp.rname || "");
+      const save = $('<button type="button" data-action="save" class="btn btn-primary">Save</button>');
+      editor.append($('<label for="reverse-name">Reverse name</label>'), input, save);
+      save.on("click", () => post("rpc/setrname.lsp", {dname: name, rname: input.val()}, () => {
+        if (details[0].isConnected) collapse();
+      }));
+    } else {
+      fact("Reverse name", rsp.rname || "Random URL");
+    }
+    if (manage && rsp.canrem) {
+      const actions = $('<div class="device-actions">').appendTo(cell);
+      actions.append($("<small>").text(rsp.archived ? "Archived until authenticated check-in." :
+        rsp.canarchive ? "Archiving reserves the name. The device returns automatically on authenticated check-in." :
+        "Legacy device. Archiving requires an individual device credential."));
+      if (rsp.canarchive) actions.append('<button type="button" class="btn btn-primary" data-action="archive">Archive until reconnect</button>');
+      actions.append('<button type="button" class="btn device-delete" data-action="delete">Delete permanently</button>');
+      actions.on("click", "button", async function () {
+        const action = this.dataset.action;
+        const archive = action === "archive";
+        const title = archive ? "Archive " + name + "?" : "Permanently delete " + name + "?";
+        const message = archive ?
+          "The name stays reserved. DNS and reverse access can resume when the device checks in with its saved credential." :
+          "This removes the registration and access assignments. It cannot be undone. The device must enroll again.";
+        if (!await deviceActionDialog(title, message, action)) return;
+        const buttons = actions.find("button").prop("disabled", true);
+        post("rpc/deletedevice.lsp", {name, action}, async result => {
+          if (result.warning) await deviceActionDialog("DNS refresh delayed", result.warning);
+          location.reload();
+        }).always(() => buttons.prop("disabled", false));
+      });
+    }
+    row.after(details);
+  }
+  $(".devtab .info").on("click", function () {
+    const ticket = ++sequence;
+    const same = active && active[0] === this;
+    collapse();
+    if (same) return;
+    active = $(this);
+    const row = active.closest("tr"), name = row.find(".name").text();
+    $.getJSON("rpc/details.lsp", {name}, rsp => {
+      if (ticket !== sequence) return;
+      active.attr("aria-expanded", "true").find(".arrow").removeClass("darrow").addClass("uarrow");
+      show(row, name, rsp);
+    }).fail(xhr => {
+      if (ticket === sequence) { collapse(); error(xhr); }
     });
+  });
 });

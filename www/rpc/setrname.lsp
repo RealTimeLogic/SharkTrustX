@@ -4,7 +4,7 @@ local d=request:data()
 local dname,rname=trim(d.dname),trim(d.rname)
 local db = require"ZoneDB"
 local sensitive=require"SensitiveAction"
-local zoneT=db.znameGetZoneT(request:header"host")
+local zoneT=db.znameGetZoneT(request:domain())
 local s = request:session()
 local userT = s and s.userT -- Set if authenticated
 local function send(status,body)

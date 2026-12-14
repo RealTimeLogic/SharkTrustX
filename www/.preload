@@ -472,9 +472,9 @@ local function deleteDevice(zoneT, dkey, func,clientLog,archive)
    end,archive)
 end
 
-local function deleteInactiveDevices(zoneT,cutoff,eligible,func,clientLog)
+local function changeInactiveDevices(zoneT,cutoff,eligible,mode,func,clientLog)
    local log=clientLog or log
-   db.removeInactiveDevices(zoneT.zid,cutoff,eligible,function(ok,result)
+   db.changeInactiveDevices(zoneT.zid,cutoff,eligible,mode,function(ok,result)
       local bindOk,bindErr=true
       if ok then
          local records=getRecsTfromZoneT(zoneT)
@@ -805,7 +805,7 @@ end
 app.ha1=ha1
 app.createZone = createZone
 app.deleteDevice=deleteDevice
-app.deleteInactiveDevices=deleteInactiveDevices
+app.changeInactiveDevices=changeInactiveDevices
 app.deleteZone = deleteZone
 app.peername = peername
 app.settingsT = settingsT

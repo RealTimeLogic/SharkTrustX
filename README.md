@@ -53,20 +53,46 @@ service to retain `UMask=0077` for private keys and credentials.
 
 ## Removing a device
 
-In **Manage Devices**, expand the device details.
+In **Manage Devices**, select **Details** beside a device.
 
-- **Archive until reconnect** removes the device from discovery and DNS and
-  closes its reverse route. Its name, credential verifier and user assignments
+- **Archive until reconnect** hides the device from **Manage Devices**, user
+  access lists, discovery and DNS. It also closes the reverse route.
+  The device name, credential verifier and user assignments
   stay reserved. The original device returns automatically when it checks in
   with its saved credential and a valid zone proof. An online device can
   return immediately, including through a reverse connection.
 - **Delete permanently** clears the registration, credential verifier and
   access assignments. Use this when retiring a device or responding to a
-  compromised credential. Inactive-device cleanup also deletes permanently.
+  compromised credential.
   A device with zone enrollment credentials can still enroll afresh.
 
 Archiving requires the current SharkTrust protocol. Legacy BACME 1.x devices
 share zone credentials and lack an independent device proof.
+
+## Remove inactive devices
+
+Zone administrators can open **Remove Inactive Devices** from the menu or
+**Manage Devices**. The default is **Archive until reconnect**. Choose a date
+and select **Preview inactive devices**. The cutoff is midnight UTC at the
+start of that date. The portal excludes devices with active reverse
+connections both at preview and at confirmation.
+
+Clear the boxes for devices you want to keep unchanged, acknowledge the
+selection, and select **Archive**. The portal skips already archived devices
+and legacy BACME devices that lack an individual credential.
+Each archived device returns automatically on its next authenticated check-in.
+
+To retire devices, choose **Delete permanently**. Select **Only archived
+devices** to preview archived devices whose last contact was before the
+cutoff. A device archived today can qualify if its last contact was earlier.
+Leave the box clear to include all eligible devices, including archived and
+legacy devices. Permanent deletion clears user assignments.
+Review the names and IP addresses, acknowledge the warning, and confirm
+permanent deletion. Issued certificates are not revoked.
+
+Previews expire after five minutes. The portal skips devices that check in or
+change archive status after the preview. Changing the action, archive filter
+or cutoff requires a new preview.
 
 ## Microsoft Entra SSO
 
@@ -221,11 +247,11 @@ device-side `ACME event` messages are a separate client log.
 | `Cannot load portal certificates: ...` | Installing the available certificate set into the HTTPS listener failed. This is not proof that certificate issuance failed. There is no dedicated installation retry loop. Inspect the error, certificate/key compatibility, and subsequent installation results; successful HTTPS with an older certificate does not establish recovery. |
 | `Command ... failed: ...`, `Device DNS refresh failed for zone ...`, `Inactive-device DNS refresh failed for zone ...`, `BACME DNS refresh failed for zone ...`, `Reverse-connection DNS refresh failed for zone ...`, `SharkTrust timed DNS cleanup failed` | A system/BIND command or DNS refresh failed. There is no dedicated retry queue for these failed changes. Check BIND configuration, permissions, and `rndc`, then repeat the affected refresh and verify DNS. A committed database change can exist even when DNS has not been updated. |
 | `No ZoneT for ...`, `Terminating zone warn: cannot find ...` | The requested zone was not available to the operation. Check whether it was removed or renamed and inspect the operation's result. No automatic repair is promised. |
-| `Settings database write failed ...`, `Inactive-device preview failed ...`, `Inactive-device removal failed ...` | A storage operation failed; the portal does not automatically repeat that administrative action. Check storage and the response shown in the browser. For cleanup, obtain a new preview before trying removal again. |
+| `Settings database write failed ...`, `Inactive-device preview failed ...`, `Inactive-device cleanup failed ...` | A storage operation failed; the portal does not automatically repeat that administrative action. Check storage and the response shown in the browser. For cleanup, obtain a new preview before trying removal again. |
 | `Settings post-commit action failed ...`, `SharkTrust post-commit action failed ...`, `SharkTrust completion action failed ...`, `SharkTrust response creation failed` | A follow-up action or response failed, possibly after the database change committed. Inspect current device/settings state and DNS before repeating a change. Do not assume an error means nothing was saved. No general automatic replay is provided. |
 | `SharkTrust internal request failure`, `parsing ... failed`, Lua tracebacks, `Lua Err: ...`, `LSP Err: ...` | An internal or template/runtime error needs investigation if it recurs. Preserve the traceback and request context, excluding secrets. Automatic recovery depends on the failed operation; an email is not a recovery confirmation. Mako's generic Lua/LSP exception emails require `log.logerr=true`. |
 | `Ready ...`, `New zone ...`, `Removed zone ...`, `Portal ACME disabled for Windows test` | Informational startup/configuration messages. `Ready` does not prove that DNS or certificate issuance has completed. The ACME-disabled message is expected only in the Windows test configuration. |
-| `Updated setting ...`, `Sent verification request ...`, `Verified request ...`, `Generated tokengen.c ...`, `Previewed ... inactive devices ...`, `Removed ... inactive devices ...`, `Password reset request for zone ...` | Audit records for user actions, not failures needing automatic correction. No action is required when expected. If unexpected, review the named user, source address, and affected zone. A preview does not mean devices were removed. |
+| `Updated setting ...`, `Sent verification request ...`, `Verified request ...`, `Generated tokengen.c ...`, `Previewed ... inactive devices ...`, `Archived ... inactive devices ...`, `Removed ... inactive devices ...`, `Password reset request for zone ...` | Audit records for user actions, not failures needing automatic correction. No action is required when expected. If unexpected, review the named user, source address, and affected zone. A preview does not mean devices were removed. |
 
 ### Account, Verification, and Email-delivery Messages
 

@@ -11,7 +11,7 @@ end
 local data=request:data()
 local db=require"ZoneDB"
 local sensitive=require"SensitiveAction"
-local zoneT=db.znameGetZoneT(request:header"host")
+local zoneT=db.znameGetZoneT(request:domain())
 local session=request:session()
 local userT=session and session.userT
 if not userT or not zoneT or not userT.canAccess"power" then
