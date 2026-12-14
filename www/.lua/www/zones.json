@@ -30,6 +30,7 @@
     },
     {
         "href" : "login.html",
+        "name" : "Sign in",
     },
     {
         "href" : "create.html",

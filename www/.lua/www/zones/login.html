@@ -5,7 +5,7 @@
     local userT = app.login(request, zoneT, data.ba_username, data.ba_password)
     if userT then
        request:session(true).userT=userT
-       response:sendredirect"/"
+       return response:sendredirect"/"
     end
     ba.sleep(1000)
  end
@@ -17,38 +17,22 @@
   <!-- /.login-logo -->
   <div class="card">
     <div class="card-body login-card-body">
-      <p class="login-box-msg">Login</p>
+      <?lsp if ispost then ?><div class="alert alert-danger" role="alert">Incorrect username or password.</div><?lsp end ?>
       <form method="post">
-        <div class="input-group mb-3">
-          <input class="form-control" type="text" name="ba_username" class="form-control" id="Username" placeholder="Enter your E-Mail address" autofocus required tabindex="1">
-          <div class="input-group-append">
-            <div class="input-group-text">
-              <span class="fas fa-user"></span>
-            </div>
-          </div>
+        <div class="form-group">
+          <label for="Username">Username or email address</label>
+          <input class="form-control" type="text" name="ba_username" id="Username" autocomplete="username" autofocus required>
         </div>
-        <div class="input-group mb-3">
-          <input class="form-control" type="password" name="ba_password" id="Password" placeholder="Enter your password" required tabindex="2">
-          <div class="input-group-append">
-            <div class="input-group-text">
-              <span class="fas fa-lock"></span>
-            </div>
-          </div>
+        <div class="form-group">
+          <label for="Password">Password</label>
+          <input class="form-control" type="password" name="ba_password" id="Password" autocomplete="current-password" required>
         </div>
-        <div class="row">
-          <div class="col-8">
-          </div>
-          <!-- /.col -->
-          <div class="col-4">
-            <button type="submit" class="btn btn-primary btn-block" tabindex="3">Sign In</button>
-          </div>
-          <!-- /.col -->
-        </div>
+        <button type="submit" class="btn btn-primary btn-block">Sign in</button>
       </form>
       <?lsp if db.getSsoEnabled(zoneT.zid) then ?>
       <div class="social-auth-links text-center mb-3">
         <p>- OR -</p>
-        <a href="/ms-sso.lsp"><img style="width:100%" src="/assets/ms-sso.svg" alt="" /></a>
+        <a href="/ms-sso.lsp"><img style="width:100%" src="/assets/ms-sso.svg" alt="Sign in with Microsoft"/></a>
       </div>
       <?lsp end ?>
       <p class="mb-1">
